@@ -1,15 +1,17 @@
 package authz
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 
+	"github.com/your-username/authmesh/internal/audit"
 	"github.com/your-username/authmesh/internal/auth"
 )
 
 // Require returns middleware that authorizes `action` on the resource derived
-// from the request. It must run after auth.RequireAuth.
+// from the request. It must run after auth.RequireAuth. Every decision is audited.
 //
 //	401 -> no authenticated user
 //	403 -> OPA said no
@@ -22,16 +24,25 @@ func (c *Client) Require(action string, resource func(*http.Request) Resource) f
 				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthenticated"})
 				return
 			}
-			in := Input{User: user, Action: action, Resource: resource(r)}
+			res := resource(r)
+			in := Input{User: user, Action: action, Resource: res}
 
 			allowed, err := c.Allowed(r.Context(), in)
 			if err != nil {
 				slog.Error("authorization unavailable, denying", "err", err, "user", user.Username)
+				c.record(r.Context(), user, action, res, "error", map[string]any{"error": err.Error()})
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "authorization unavailable"})
 				return
 			}
+
+			outcome := "deny"
+			if allowed {
+				outcome = "allow"
+			}
+			c.record(r.Context(), user, action, res, outcome, nil)
 			slog.Info("authz decision", "user", user.Username, "action", action,
-				"environment", in.Resource.Environment, "allowed", allowed)
+				"environment", res.Environment, "type", res.Type, "allowed", allowed)
+
 			if !allowed {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "forbidden"})
 				return
@@ -39,6 +50,27 @@ func (c *Client) Require(action string, resource func(*http.Request) Resource) f
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func (c *Client) record(ctx context.Context, u auth.User, action string, res Resource, outcome string, detail map[string]any) {
+	if detail == nil {
+		detail = map[string]any{}
+	}
+	// Roles/groups at decision time are the key forensic fact: they may change later.
+	detail["roles"] = u.Roles
+	detail["groups"] = u.Groups
+	rtype, name := describe(res)
+	audit.Log(ctx, c.Audit, audit.Event{
+		Type: "authz.decision", ActorSub: u.Subject, ActorUsername: u.Username,
+		Action: action, ResourceType: rtype, Resource: name, Outcome: outcome, Detail: detail,
+	})
+}
+
+func describe(res Resource) (rtype, name string) {
+	if res.Type != "" {
+		return res.Type, res.Type
+	}
+	return "environment", res.Environment
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

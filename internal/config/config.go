@@ -9,6 +9,7 @@ import (
 type Config struct {
 	Addr          string
 	Issuer        string
+	DiscoveryURL  string // optional internal URL to fetch OIDC discovery from (see docs/phase5.md)
 	ClientID      string
 	ClientSecret  string
 	RedirectURL   string
@@ -21,6 +22,9 @@ type Config struct {
 	KeycloakRealm     string
 	AdminClientID     string
 	AdminClientSecret string
+
+	// Postgres for the audit log
+	DatabaseURL string
 }
 
 func Load() Config {
@@ -28,6 +32,7 @@ func Load() Config {
 	return Config{
 		Addr:          get("ADDR", ":8081"),
 		Issuer:        get("KEYCLOAK_ISSUER", "http://localhost:8080/realms/authmesh"),
+		DiscoveryURL:  get("OIDC_DISCOVERY_URL", ""),
 		ClientID:      get("OIDC_CLIENT_ID", "authmesh-api"),
 		ClientSecret:  get("OIDC_CLIENT_SECRET", "dev-secret-change-me"),
 		RedirectURL:   get("OIDC_REDIRECT_URL", "http://localhost:8081/auth/callback"),
@@ -39,6 +44,8 @@ func Load() Config {
 		KeycloakRealm:     get("KEYCLOAK_REALM", "authmesh"),
 		AdminClientID:     get("ADMIN_CLIENT_ID", "authmesh-admin"),
 		AdminClientSecret: get("ADMIN_CLIENT_SECRET", "dev-admin-secret-change-me"),
+
+		DatabaseURL: get("DATABASE_URL", "postgres://authmesh:authmesh@localhost:5432/authmesh"),
 	}
 }
 

@@ -17,6 +17,7 @@ import (
 
 type Config struct {
 	Issuer        string
+	DiscoveryURL  string // if set, fetch discovery from here but still expect tokens issued by Issuer
 	ClientID      string
 	ClientSecret  string
 	RedirectURL   string
@@ -41,7 +42,16 @@ const (
 
 // New performs OIDC discovery against the issuer. Keycloak must be reachable.
 func New(ctx context.Context, cfg Config, store *Store) (*Handler, error) {
-	provider, err := oidc.NewProvider(ctx, cfg.Issuer)
+	// In Kubernetes the browser reaches Keycloak at a public URL (the issuer in
+	// every token) while the pod reaches it through an internal service URL.
+	// go-oidc lets us fetch discovery from the internal URL and still validate
+	// tokens against the public issuer that Keycloak advertises.
+	discoveryURL := cfg.Issuer
+	if cfg.DiscoveryURL != "" {
+		ctx = oidc.InsecureIssuerURLContext(ctx, cfg.Issuer)
+		discoveryURL = cfg.DiscoveryURL
+	}
+	provider, err := oidc.NewProvider(ctx, discoveryURL)
 	if err != nil {
 		return nil, fmt.Errorf("oidc discovery for %s: %w", cfg.Issuer, err)
 	}

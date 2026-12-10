@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/your-username/authmesh/internal/audit"
 	"github.com/your-username/authmesh/internal/auth"
 	"github.com/your-username/authmesh/internal/keycloak"
 )
@@ -29,6 +30,7 @@ type Sessions interface {
 type Handler struct {
 	Dir      Directory
 	Sessions Sessions
+	Audit    audit.Recorder // optional
 }
 
 func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
@@ -57,18 +59,23 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The password is deliberately never included in audit detail.
+	detail := map[string]any{"username": nu.Username, "roles": nu.Roles, "groups": nu.Groups}
+
 	id, err := h.Dir.CreateUser(r.Context(), nu)
 	if err != nil {
+		detail["error"] = err.Error()
 		if id != "" {
 			slog.Error("user created but follow-up step failed", "id", id, "err", err)
+			h.record(r, "user.create", id, "failure", detail)
 			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "user created but role/group assignment failed", "id": id})
 			return
 		}
+		h.record(r, "user.create", nu.Username, "failure", detail)
 		fail(w, err)
 		return
 	}
-	actor, _ := auth.UserFrom(r.Context())
-	slog.Info("user created", "actor", actor.Username, "target", id, "username", nu.Username)
+	h.record(r, "user.create", id, "success", detail)
 	writeJSON(w, http.StatusCreated, map[string]string{"id": id, "username": nu.Username})
 }
 
@@ -80,27 +87,47 @@ func (h *Handler) Activate(w http.ResponseWriter, r *http.Request)   { h.setEnab
 // session, so their very next request here is rejected with 401.
 func (h *Handler) setEnabled(w http.ResponseWriter, r *http.Request, enabled bool) {
 	id := r.PathValue("id")
+	eventType := "user.activate"
+	if !enabled {
+		eventType = "user.deactivate"
+	}
 	actor, _ := auth.UserFrom(r.Context())
+
 	if !enabled && id == actor.Subject {
+		h.record(r, eventType, id, "failure", map[string]any{"reason": "cannot deactivate own account"})
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "you cannot deactivate your own account"})
 		return
 	}
 
 	if err := h.Dir.SetEnabled(r.Context(), id, enabled); err != nil {
+		h.record(r, eventType, id, "failure", map[string]any{"error": err.Error()})
 		fail(w, err) // nothing changed, so don't revoke anything
 		return
 	}
 
 	resp := map[string]any{"id": id, "enabled": enabled}
+	detail := map[string]any{}
 	if !enabled {
 		if err := h.Dir.LogoutUser(r.Context(), id); err != nil {
 			slog.Warn("keycloak session logout failed (user is disabled, local sessions still revoked)", "target", id, "err", err)
 			resp["keycloak_logout"] = "failed"
+			detail["keycloak_logout"] = "failed"
 		}
-		resp["sessions_revoked"] = h.Sessions.RevokeUser(id)
+		n := h.Sessions.RevokeUser(id)
+		resp["sessions_revoked"] = n
+		detail["sessions_revoked"] = n
 	}
-	slog.Info("user enabled state changed", "actor", actor.Username, "target", id, "enabled", enabled)
+	h.record(r, eventType, id, "success", detail)
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *Handler) record(r *http.Request, eventType, target, outcome string, detail map[string]any) {
+	actor, _ := auth.UserFrom(r.Context())
+	audit.Log(r.Context(), h.Audit, audit.Event{
+		Type: eventType, ActorSub: actor.Subject, ActorUsername: actor.Username,
+		Action: strings.TrimPrefix(eventType, "user."), ResourceType: "user", Resource: target,
+		Outcome: outcome, Detail: detail,
+	})
 }
 
 func fail(w http.ResponseWriter, err error) {

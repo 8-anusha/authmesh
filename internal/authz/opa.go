@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/your-username/authmesh/internal/audit"
 	"github.com/your-username/authmesh/internal/auth"
 )
 
@@ -28,6 +29,9 @@ type Input struct {
 type Client struct {
 	baseURL string
 	http    *http.Client
+
+	// Audit, if set, receives a record of every authorization decision.
+	Audit audit.Recorder
 }
 
 func NewClient(baseURL string) *Client {

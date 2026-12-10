@@ -1,0 +1,55 @@
+# Policies come from the "opa-policies" ConfigMap, created from policies/authz.rego
+# by `make k8s-config`. After editing the policy run `make k8s-policies`.
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa
+  namespace: authmesh
+spec:
+  selector:
+    app: opa
+  ports:
+    - name: http
+      port: 8181
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opa
+  namespace: authmesh
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: opa
+  template:
+    metadata:
+      labels:
+        app: opa
+    spec:
+      containers:
+        - name: opa
+          image: openpolicyagent/opa:latest
+          args: ["run", "--server", "--addr=0.0.0.0:8181", "/policies/authz.rego"]
+          ports:
+            - name: http
+              containerPort: 8181
+          volumeMounts:
+            - name: policies
+              mountPath: /policies
+              readOnly: true
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+      volumes:
+        - name: policies
+          configMap:
+            name: opa-policies

@@ -22,6 +22,14 @@ allow if {
 	input.action in {"read", "create", "activate", "deactivate"}
 }
 
+# Admins: read the audit log (never write; it is append-only by design).
+allow if {
+	input.user.active == true
+	"admin" in input.user.roles
+	input.resource.type == "audit"
+	input.action == "read"
+}
+
 # Viewers: read-only on development.
 allow if {
 	input.user.active == true
@@ -48,3 +56,4 @@ allow if {
 	input.action in {"read", "write"}
 	input.resource.environment == "development"
 }
+

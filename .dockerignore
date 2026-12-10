@@ -1,0 +1,9 @@
+.git
+.gitignore
+.env
+docs
+deployments
+policies
+*.md
+*.zip
+bin

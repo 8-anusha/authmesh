@@ -143,14 +143,16 @@
       "directAccessGrantsEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [
-        "http://localhost:8081/auth/callback"
+        "http://localhost:8081/auth/callback",
+        "http://authmesh.localtest.me:8000/auth/callback"
       ],
       "webOrigins": [
-        "http://localhost:8081"
+        "http://localhost:8081",
+        "http://authmesh.localtest.me:8000"
       ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "post.logout.redirect.uris": "http://localhost:8081/*"
+        "post.logout.redirect.uris": "http://localhost:8081/*##http://authmesh.localtest.me:8000/*"
       },
       "protocolMappers": [
         {

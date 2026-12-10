@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: authmesh-config
+  namespace: authmesh
+data:
+  ADDR: ":8081"
+  # Public issuer: what browsers use and what Keycloak puts in tokens.
+  KEYCLOAK_ISSUER: "http://keycloak.localtest.me:8000/realms/authmesh"
+  # Internal URL the pod uses to fetch discovery, token and JWKS endpoints.
+  OIDC_DISCOVERY_URL: "http://keycloak:8080/realms/authmesh"
+  OIDC_CLIENT_ID: "authmesh-api"
+  OIDC_REDIRECT_URL: "http://authmesh.localtest.me:8000/auth/callback"
+  POST_LOGOUT_URL: "http://authmesh.localtest.me:8000/"
+  OPA_URL: "http://opa:8181"
+  KEYCLOAK_URL: "http://keycloak:8080"
+  KEYCLOAK_REALM: "authmesh"
+  ADMIN_CLIENT_ID: "authmesh-admin"
+  COOKIE_SECURE: "false"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: authmesh-api
+  namespace: authmesh
+spec:
+  selector:
+    app: authmesh-api
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+# One replica on purpose: sessions are in memory, so a second replica would not
+# know about sessions created by the first (and deactivation would only reach one
+# of them). Moving sessions to Postgres is what unlocks replicas and autoscaling.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: authmesh-api
+  namespace: authmesh
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels:
+      app: authmesh-api
+  template:
+    metadata:
+      labels:
+        app: authmesh-api
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: wait-for-keycloak
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until wget -q -O /dev/null http://keycloak:8080/realms/authmesh/.well-known/openid-configuration; do echo "waiting for keycloak realm"; sleep 3; done
+      containers:
+        - name: api
+          image: authmesh-api:dev
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: authmesh-config
+            - secretRef:
+                name: authmesh-secrets
+          ports:
+            - name: http
+              containerPort: 8081
+          readinessProbe:
+            httpGet: {path: /healthz, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /healthz, port: http}
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}

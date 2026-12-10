@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/your-username/authmesh/internal/audit"
 	"github.com/your-username/authmesh/internal/auth"
 	"github.com/your-username/authmesh/internal/authz"
 	"github.com/your-username/authmesh/internal/config"
@@ -33,7 +34,7 @@ func main() {
 	var err error
 	for {
 		authH, err = auth.New(discoverCtx, auth.Config{
-			Issuer: cfg.Issuer, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
+			Issuer: cfg.Issuer, DiscoveryURL: cfg.DiscoveryURL, ClientID: cfg.ClientID, ClientSecret: cfg.ClientSecret,
 			RedirectURL: cfg.RedirectURL, PostLogoutURL: cfg.PostLogoutURL, SecureCookies: cfg.SecureCookies,
 		}, store)
 		if err == nil {
@@ -48,15 +49,36 @@ func main() {
 		}
 	}
 
+	// Audit log (Postgres). Fail fast if the database is unreachable at startup.
+	dbCtx, dbCancel := context.WithTimeout(ctx, 30*time.Second)
+	defer dbCancel()
+	var auditStore *audit.Store
+	for {
+		auditStore, err = audit.NewStore(dbCtx, cfg.DatabaseURL)
+		if err == nil {
+			break
+		}
+		slog.Warn("waiting for postgres", "err", err)
+		select {
+		case <-dbCtx.Done():
+			slog.Error("audit database never became reachable", "err", err)
+			os.Exit(1)
+		case <-time.After(2 * time.Second):
+		}
+	}
+	defer auditStore.Close()
+
 	opa := authz.NewClient(cfg.OPAURL)
+	opa.Audit = auditStore
 	kc := keycloak.NewAdmin(keycloak.Config{
 		BaseURL: cfg.KeycloakURL, Realm: cfg.KeycloakRealm,
 		ClientID: cfg.AdminClientID, ClientSecret: cfg.AdminClientSecret,
 	})
-	uh := &users.Handler{Dir: kc, Sessions: store}
+	uh := &users.Handler{Dir: kc, Sessions: store, Audit: auditStore}
 
 	envFromPath := func(r *http.Request) authz.Resource { return authz.Resource{Environment: r.PathValue("env")} }
 	usersRes := func(*http.Request) authz.Resource { return authz.Resource{Type: "users"} }
+	auditRes := func(*http.Request) authz.Resource { return authz.Resource{Type: "audit"} }
 
 	// protect = must be logged in, then OPA must allow (action, resource).
 	protect := func(action string, res func(*http.Request) authz.Resource, h http.HandlerFunc) http.Handler {
@@ -79,6 +101,7 @@ func main() {
 	mux.Handle("POST /api/v1/users", protect("create", usersRes, uh.Create))
 	mux.Handle("POST /api/v1/users/{id}/deactivate", protect("deactivate", usersRes, uh.Deactivate))
 	mux.Handle("POST /api/v1/users/{id}/activate", protect("activate", usersRes, uh.Activate))
+	mux.Handle("GET /api/v1/audit", protect("read", auditRes, audit.ListHandler(auditStore)))
 	mux.HandleFunc("GET /admin", adminPage) // static page; its API calls are protected above
 
 	srv := &http.Server{

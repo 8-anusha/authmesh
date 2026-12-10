@@ -1,0 +1,33 @@
+# *.localtest.me resolves to 127.0.0.1 in public DNS; kind maps localhost:8000
+# to the ingress controller. No /etc/hosts edits needed (unless your DNS blocks it).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: authmesh
+  namespace: authmesh
+  annotations:
+    # Keycloak sets large cookies/headers; the default buffer causes 502s on login.
+    nginx.ingress.kubernetes.io/proxy-buffer-size: "128k"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: authmesh.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: authmesh-api
+                port:
+                  number: 8081
+    - host: keycloak.localtest.me
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: keycloak
+                port:
+                  number: 8080

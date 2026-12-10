@@ -80,3 +80,20 @@ test_inactive_admin_cannot_manage_users if {
 		"resource": {"type": "users"},
 	}
 }
+
+# --- Phase 4: audit log ---------------------------------------------
+
+test_admin_can_read_audit if {
+	authz.allow with input as {"user": admin_bob, "action": "read", "resource": {"type": "audit"}}
+}
+
+test_admin_cannot_modify_audit if {
+	not authz.allow with input as {"user": admin_bob, "action": "write", "resource": {"type": "audit"}}
+	not authz.allow with input as {"user": admin_bob, "action": "delete", "resource": {"type": "audit"}}
+}
+
+test_non_admins_cannot_read_audit if {
+	not authz.allow with input as {"user": dev_alice, "action": "read", "resource": {"type": "audit"}}
+	not authz.allow with input as {"user": viewer_carol, "action": "read", "resource": {"type": "audit"}}
+	not authz.allow with input as {"user": manager_dave, "action": "read", "resource": {"type": "audit"}}
+}
