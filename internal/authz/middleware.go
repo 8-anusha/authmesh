@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/your-username/authmesh/internal/audit"
 	"github.com/your-username/authmesh/internal/auth"
+	"github.com/your-username/authmesh/internal/metrics"
 )
 
 // Require returns middleware that authorizes `action` on the resource derived
@@ -27,8 +29,11 @@ func (c *Client) Require(action string, resource func(*http.Request) Resource) f
 			res := resource(r)
 			in := Input{User: user, Action: action, Resource: res}
 
+			start := time.Now()
 			allowed, err := c.Allowed(r.Context(), in)
+			metrics.OPADuration.Observe(time.Since(start).Seconds())
 			if err != nil {
+				metrics.OPAErrors.Inc()
 				slog.Error("authorization unavailable, denying", "err", err, "user", user.Username)
 				c.record(r.Context(), user, action, res, "error", map[string]any{"error": err.Error()})
 				writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "authorization unavailable"})
@@ -60,6 +65,8 @@ func (c *Client) record(ctx context.Context, u auth.User, action string, res Res
 	detail["roles"] = u.Roles
 	detail["groups"] = u.Groups
 	rtype, name := describe(res)
+	// rtype is a fixed set ("environment", "users", "audit"), safe as a label; the raw name is not.
+	metrics.AuthzDecisions.WithLabelValues(action, rtype, outcome).Inc()
 	audit.Log(ctx, c.Audit, audit.Event{
 		Type: "authz.decision", ActorSub: u.Subject, ActorUsername: u.Username,
 		Action: action, ResourceType: rtype, Resource: name, Outcome: outcome, Detail: detail,

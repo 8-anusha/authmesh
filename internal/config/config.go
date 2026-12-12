@@ -25,6 +25,9 @@ type Config struct {
 
 	// Postgres for the audit log
 	DatabaseURL string
+
+	// Address of the internal metrics listener (not exposed through the ingress)
+	MetricsAddr string
 }
 
 func Load() Config {
@@ -46,6 +49,7 @@ func Load() Config {
 		AdminClientSecret: get("ADMIN_CLIENT_SECRET", "dev-admin-secret-change-me"),
 
 		DatabaseURL: get("DATABASE_URL", "postgres://authmesh:authmesh@localhost:5432/authmesh"),
+		MetricsAddr: get("METRICS_ADDR", ":9090"),
 	}
 }
 

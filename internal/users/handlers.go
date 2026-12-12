@@ -12,6 +12,7 @@ import (
 	"github.com/your-username/authmesh/internal/audit"
 	"github.com/your-username/authmesh/internal/auth"
 	"github.com/your-username/authmesh/internal/keycloak"
+	"github.com/your-username/authmesh/internal/metrics"
 )
 
 // Directory is the subset of the Keycloak admin client the handlers need.
@@ -24,7 +25,7 @@ type Directory interface {
 
 // Sessions revokes local sessions for a user (auth.Store implements this).
 type Sessions interface {
-	RevokeUser(sub string) int
+	RevokeUser(ctx context.Context, sub string) (int, error)
 }
 
 type Handler struct {
@@ -113,7 +114,19 @@ func (h *Handler) setEnabled(w http.ResponseWriter, r *http.Request, enabled boo
 			resp["keycloak_logout"] = "failed"
 			detail["keycloak_logout"] = "failed"
 		}
-		n := h.Sessions.RevokeUser(id)
+		n, err := h.Sessions.RevokeUser(r.Context(), id)
+		if err != nil {
+			// The user is already disabled in Keycloak (they cannot log in again) but their
+			// existing sessions could not be revoked. Report it loudly; retrying is safe.
+			slog.Error("session revocation failed after disabling user", "target", id, "err", err)
+			detail["error"] = "session revocation failed: " + err.Error()
+			h.record(r, eventType, id, "failure", detail)
+			writeJSON(w, http.StatusInternalServerError, map[string]any{
+				"error": "user disabled but session revocation failed; retry the deactivation", "id": id,
+			})
+			return
+		}
+		metrics.SessionsRevoked.Add(float64(n))
 		resp["sessions_revoked"] = n
 		detail["sessions_revoked"] = n
 	}

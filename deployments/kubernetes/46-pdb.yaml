@@ -1,0 +1,11 @@
+# Node drains and upgrades may never take the API fully offline.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: authmesh-api
+  namespace: authmesh
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app: authmesh-api

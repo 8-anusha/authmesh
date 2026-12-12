@@ -77,3 +77,35 @@ spec:
             matchLabels: {app: authmesh-api}
       ports:
         - {port: 5432, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-prometheus-scrape
+  namespace: authmesh
+spec:
+  podSelector:
+    matchLabels: {app: authmesh-api}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: prometheus}
+      ports:
+        - {port: 9090, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-grafana-to-prometheus
+  namespace: authmesh
+spec:
+  podSelector:
+    matchLabels: {app: prometheus}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: grafana}
+      ports:
+        - {port: 9090, protocol: TCP}

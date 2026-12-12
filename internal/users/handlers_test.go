@@ -2,6 +2,7 @@ package users
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,11 +43,17 @@ func (f *fakeDir) LogoutUser(_ context.Context, id string) error {
 	return nil
 }
 
-type fakeSessions struct{ revoked []string }
+type fakeSessions struct {
+	revoked []string
+	err     error
+}
 
-func (f *fakeSessions) RevokeUser(sub string) int {
+func (f *fakeSessions) RevokeUser(_ context.Context, sub string) (int, error) {
+	if f.err != nil {
+		return 0, f.err
+	}
 	f.revoked = append(f.revoked, sub)
-	return 2
+	return 2, nil
 }
 
 func req(method, target, body, targetID string) *http.Request {
@@ -123,9 +130,9 @@ func TestActivateDoesNotRevoke(t *testing.T) {
 func TestCreateValidation(t *testing.T) {
 	h := &Handler{Dir: &fakeDir{}, Sessions: &fakeSessions{}}
 	for _, body := range []string{
-		`{"username":"x"}`,                     // no password
+		`{"username":"x"}`,                        // no password
 		`{"username":"","password":"longenough"}`, // no username
-		`{"username":"x","password":"short"}`,  // weak password
+		`{"username":"x","password":"short"}`,     // weak password
 		`not json`,
 		`{"username":"x","password":"longenough","surprise":1}`, // unknown field
 	} {
@@ -149,5 +156,23 @@ func TestCreateSuccess(t *testing.T) {
 	}
 	if d.created.Username != "erin" || len(d.created.Roles) != 1 || len(d.created.Groups) != 1 {
 		t.Fatalf("unexpected create input: %+v", d.created)
+	}
+}
+
+func TestDeactivateReportsFailedSessionRevocation(t *testing.T) {
+	a := &fakeAudit{}
+	d := &fakeDir{}
+	h := &Handler{Dir: d, Sessions: &fakeSessions{err: errors.New("db down")}, Audit: a}
+	rec := httptest.NewRecorder()
+	h.Deactivate(rec, req(http.MethodPost, "/x", "", "target"))
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500: a user whose sessions could not be revoked must not be reported as deactivated", rec.Code)
+	}
+	if len(d.enabled) != 1 {
+		t.Fatal("user should still have been disabled in Keycloak")
+	}
+	if len(a.events) != 1 || a.events[0].Outcome != "failure" {
+		t.Fatalf("expected one failure event, got %+v", a.events)
 	}
 }

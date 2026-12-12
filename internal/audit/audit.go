@@ -6,6 +6,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"github.com/your-username/authmesh/internal/metrics"
 )
 
 // Event is one auditable action.
@@ -47,6 +49,7 @@ func Log(ctx context.Context, r Recorder, e Event) {
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	if err := r.Record(wctx, e); err != nil {
+		metrics.AuditWriteFailures.Inc()
 		slog.Error("AUDIT WRITE FAILED",
 			"err", err, "event_type", e.Type, "actor", e.ActorUsername,
 			"action", e.Action, "resource_type", e.ResourceType, "resource", e.Resource, "outcome", e.Outcome)

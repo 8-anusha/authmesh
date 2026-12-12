@@ -7,12 +7,15 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"golang.org/x/oauth2"
+
+	"github.com/your-username/authmesh/internal/metrics"
 )
 
 type Config struct {
@@ -30,7 +33,7 @@ type Handler struct {
 	oauth      *oauth2.Config
 	verifier   *oidc.IDTokenVerifier
 	endSession string
-	sessions   *Store
+	sessions   SessionStore
 }
 
 const (
@@ -41,7 +44,7 @@ const (
 )
 
 // New performs OIDC discovery against the issuer. Keycloak must be reachable.
-func New(ctx context.Context, cfg Config, store *Store) (*Handler, error) {
+func New(ctx context.Context, cfg Config, store SessionStore) (*Handler, error) {
 	// In Kubernetes the browser reaches Keycloak at a public URL (the issuer in
 	// every token) while the pod reaches it through an internal service URL.
 	// go-oidc lets us fetch discovery from the internal URL and still validate
@@ -140,13 +143,18 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	id := h.sessions.Create(Session{
+	id, err := h.sessions.Create(r.Context(), Session{
 		IDToken: rawID,
 		User: User{
 			Subject: idToken.Subject, Username: claims.Username, Email: claims.Email,
 			Roles: claims.Roles, Groups: claims.Groups, Active: true,
 		},
 	})
+	if err != nil {
+		slog.Error("could not create session", "err", err)
+		http.Error(w, "session store unavailable, try again shortly", http.StatusServiceUnavailable)
+		return
+	}
 
 	for _, n := range []string{stateCookie, nonceCookie, pkceCookie} {
 		h.clearCookie(w, n)
@@ -163,10 +171,12 @@ func (h *Handler) Callback(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 	var idHint string
 	if c, err := r.Cookie(sessionCookie); err == nil {
-		if sess, ok := h.sessions.Get(c.Value); ok {
+		if sess, ok, gerr := h.sessions.Get(r.Context(), c.Value); gerr == nil && ok {
 			idHint = sess.IDToken
 		}
-		h.sessions.Delete(c.Value)
+		if derr := h.sessions.Delete(r.Context(), c.Value); derr != nil {
+			slog.Error("could not delete session on logout", "err", derr)
+		}
 	}
 	h.clearCookie(w, sessionCookie)
 
@@ -186,7 +196,9 @@ func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
 type ctxKey struct{}
 
 // WithUser / UserFrom let handlers and tests pass the authenticated user via context.
-func WithUser(ctx context.Context, u User) context.Context { return context.WithValue(ctx, ctxKey{}, u) }
+func WithUser(ctx context.Context, u User) context.Context {
+	return context.WithValue(ctx, ctxKey{}, u)
+}
 
 func UserFrom(ctx context.Context) (User, bool) {
 	u, ok := ctx.Value(ctxKey{}).(User)
@@ -201,7 +213,16 @@ func (h *Handler) RequireAuth(next http.Handler) http.Handler {
 			unauthorized(w)
 			return
 		}
-		sess, ok := h.sessions.Get(c.Value)
+		sess, ok, err := h.sessions.Get(r.Context(), c.Value)
+		if err != nil {
+			// Can't verify the session, so we must not let the request through.
+			metrics.SessionStoreErrors.Inc()
+			slog.Error("session lookup failed, denying", "err", err)
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "session store unavailable"})
+			return
+		}
 		if !ok {
 			unauthorized(w)
 			return

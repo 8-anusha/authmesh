@@ -12,7 +12,9 @@ import (
 )
 
 // Run with:
-//   AUTHMESH_TEST_DSN=postgres://authmesh:authmesh@localhost:5432/authmesh go test ./internal/audit -count=1 -v
+//
+//	AUTHMESH_TEST_DSN=postgres://authmesh:authmesh@localhost:5432/authmesh go test ./internal/audit -count=1 -v
+//
 // Uses a throwaway schema, so it never touches real audit data.
 func TestStoreIntegration(t *testing.T) {
 	dsn := os.Getenv("AUTHMESH_TEST_DSN")

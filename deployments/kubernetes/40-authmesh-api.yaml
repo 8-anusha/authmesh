@@ -31,16 +31,16 @@ spec:
       port: 8081
       targetPort: http
 ---
-# One replica on purpose: sessions are in memory, so a second replica would not
-# know about sessions created by the first (and deactivation would only reach one
-# of them). Moving sessions to Postgres is what unlocks replicas and autoscaling.
+# Two replicas: sessions live in Postgres, so any replica can serve any user and
+# a deactivation (session delete) takes effect on all of them at once.
+# maxUnavailable 0 + maxSurge 1: a new pod must be ready before an old one stops.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: authmesh-api
   namespace: authmesh
 spec:
-  replicas: 1
+  replicas: 2
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -53,6 +53,9 @@ spec:
     metadata:
       labels:
         app: authmesh-api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
     spec:
       terminationGracePeriodSeconds: 30
       securityContext:
@@ -72,6 +75,10 @@ spec:
         - name: api
           image: authmesh-api:dev
           imagePullPolicy: IfNotPresent
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: 5
           envFrom:
             - configMapRef:
                 name: authmesh-config
@@ -80,8 +87,10 @@ spec:
           ports:
             - name: http
               containerPort: 8081
+            - name: metrics
+              containerPort: 9090
           readinessProbe:
-            httpGet: {path: /healthz, port: http}
+            httpGet: {path: /readyz, port: http}
             periodSeconds: 5
           livenessProbe:
             httpGet: {path: /healthz, port: http}
