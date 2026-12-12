@@ -1,12 +1,12 @@
 module github.com/your-username/authmesh
 
-go 1.22
+go 1.26.0
 
 require (
 	github.com/coreos/go-oidc/v3 v3.11.0
 	github.com/jackc/pgx/v5 v5.7.1
 	github.com/prometheus/client_golang v1.20.5
-	golang.org/x/oauth2 v0.24.0
+	golang.org/x/oauth2 v0.38.0
 )
 
 require (
